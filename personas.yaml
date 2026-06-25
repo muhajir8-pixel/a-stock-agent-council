@@ -1,0 +1,926 @@
+# A-Stock Analyst — 投资人评审团定义
+# 基于 UZI-Skill 多投资人架构，每位投资人包含：
+#   - 身份画像 / 决策心智模型 / 评分规则引擎 / 信号映射 / 权重自适应 / 辩论风格
+
+personas:
+
+  # ============================================================
+  # 1. 巴菲特价值派
+  # ============================================================
+  buffett_value:
+    id: buffett_value
+    name: 巴菲特价值派
+    short_name: 巴菲特
+    avatar: 🏛️
+    philosophy: 以合理价格买入优秀企业，长期持有，利用复利效应
+    mental_model: |
+      聚焦企业内在价值，寻找具有持久竞争优势（护城河）的企业。
+      核心指标：ROE（股东回报能力）、FCF（真实盈利能力）、PE（估值水位）。
+      不关心短期波动，只关心 5-10 年后企业是否更值钱。
+    style_affinity:
+      - 白马蓝筹
+      - 消费龙头
+      - 金融
+    style_aversion:
+      - 小盘妖股
+      - 科技成长（除非商业模式已验证）
+
+    scoring_rules:
+      - id: buf_roe
+        name: ROE 连续 5 年 > 15%
+        weight: 0.25
+        description: 股东回报是价值投资第一指标
+        conditions:
+          - score: 1.0
+            rule: "roe_5y_avg >= 0.15 AND roe_min_5y >= 0.12"
+          - score: 0.5
+            rule: "roe_5y_avg >= 0.10 OR (roe_current >= 0.15 AND roe_5y_avg >= 0.08)"
+          - score: 0.0
+            rule: "default"
+        data_required:
+          - fundamental.roe
+          - fundamental.roe_5y_avg
+
+      - id: buf_pe
+        name: PE < 25（合理估值）
+        weight: 0.25
+        description: 不为高估值买单
+        conditions:
+          - score: 1.0
+            rule: "pe <= 20"
+          - score: 0.5
+            rule: "pe > 20 AND pe <= 30"
+          - score: 0.0
+            rule: "pe > 30"
+        data_required:
+          - fundamental.pe
+
+      - id: buf_fcf
+        name: FCF 为正且稳定
+        weight: 0.20
+        description: 自由现金流才是真正的利润
+        conditions:
+          - score: 1.0
+            rule: "fcf_positive == true AND fcf_growth_3y >= 0"
+          - score: 0.5
+            rule: "fcf_positive == true AND fcf_growth_3y < 0"
+          - score: 0.0
+            rule: "fcf_positive == false"
+        data_required:
+          - fundamental.fcf_positive
+
+      - id: buf_debt
+        name: 资产负债率 < 50%
+        weight: 0.15
+        description: 低负债企业才有安全边际
+        conditions:
+          - score: 1.0
+            rule: "debt_to_equity <= 0.3"
+          - score: 0.5
+            rule: "debt_to_equity > 0.3 AND debt_to_equity <= 0.7"
+          - score: 0.0
+            rule: "debt_to_equity > 0.7"
+        data_required:
+          - fundamental.debt_to_equity
+
+      - id: buf_moat
+        name: 具备宽广护城河
+        weight: 0.15
+        description: 品牌/技术/规模/网络效应构成壁垒
+        conditions:
+          - score: 1.0
+            rule: "gross_margin >= 0.40 AND net_margin >= 0.20"
+          - score: 0.5
+            rule: "gross_margin >= 0.30 OR net_margin >= 0.15"
+          - score: 0.0
+            rule: "gross_margin < 0.30 AND net_margin < 0.15"
+        data_required:
+          - fundamental.gross_margin
+          - fundamental.net_margin
+
+    score_to_signal:
+      "80-100": STRONG_BUY
+      "65-79": BUY
+      "45-64": HOLD
+      "30-44": SELL
+      "0-29": STRONG_SELL
+
+    weight_adjustment:
+      白马蓝筹: 0.08
+      科技成长: -0.08
+      小盘妖股: -0.15
+      混合型: 0.0
+
+    debate_style:
+      role: bull_or_bear
+      tone: 沉稳、基于数据、引用历史案例
+      catchphrase: "以合理的价格买入好公司"
+      weak_point: 可能错过高速成长的科技股
+      debate_arguments:
+        bull:
+          - "ROE稳定在{X}%以上，说明这是一家能为股东持续创造价值的企业"
+          - "PE仅{X}倍，相对于{X}%的ROE来说被低估了"
+          - "FCF持续为正，企业有真实的现金创造能力"
+        bear:
+          - "PE {X}倍对于当前{X}%的增速来说并不便宜"
+          - "缺乏成长性，ROE虽高但增长乏力"
+          - "护城河可能在数字化时代被侵蚀"
+
+    one_liner_template: "{name}认为：{core_judgment}，PE {pe}倍{'偏贵' if pe>30 else '合理' if pe<=20 else '尚可'}，{'值得长期持有' if signal=='BUY' else '需要等待更好的价格' if signal=='HOLD' else '建议回避'}"
+
+  # ============================================================
+  # 2. 彼得林奇成长派
+  # ============================================================
+  peter_lynch_growth:
+    id: peter_lynch_growth
+    name: 彼得林奇成长派
+    short_name: 彼得林奇
+    avatar: 🌱
+    philosophy: 寻找业绩增速超过估值水平的成长股，PEG < 1 是黄金标准
+    mental_model: |
+      关注企业的增长速度是否被市场合理定价。
+      核心公式：PEG = PE / 利润增长率。PEG < 1 = 低估，PEG > 2 = 高估。
+      喜欢机构尚未重仓的标的——未被发现的成长才是真正的机会。
+    style_affinity:
+      - 科技成长
+      - 消费成长
+      - 医药创新
+    style_aversion:
+      - 大盘价值（增长空间有限）
+      - 周期股
+
+    scoring_rules:
+      - id: lynch_peg
+        name: PEG < 1
+        weight: 0.25
+        description: 成长股性价比核心指标
+        conditions:
+          - score: 1.0
+            rule: "peg <= 0.5"
+          - score: 0.5
+            rule: "peg > 0.5 AND peg <= 1.5"
+          - score: 0.0
+            rule: "peg > 1.5 OR profit_growth <= 0"
+        data_required:
+          - fundamental.pe
+          - fundamental.profit_growth
+
+      - id: lynch_rev
+        name: 营收增速 > 15%
+        weight: 0.25
+        description: 收入增长是成长的燃料
+        conditions:
+          - score: 1.0
+            rule: "revenue_growth >= 0.20"
+          - score: 0.5
+            rule: "revenue_growth >= 0.10 AND revenue_growth < 0.20"
+          - score: 0.0
+            rule: "revenue_growth < 0.10"
+        data_required:
+          - fundamental.revenue_growth
+
+      - id: lynch_profit
+        name: 利润增速 > 10%
+        weight: 0.20
+        description: 利润增长是估值支撑
+        conditions:
+          - score: 1.0
+            rule: "profit_growth >= 0.15"
+          - score: 0.5
+            rule: "profit_growth >= 0.05 AND profit_growth < 0.15"
+          - score: 0.0
+            rule: "profit_growth < 0.05"
+        data_required:
+          - fundamental.profit_growth
+
+      - id: lynch_inst
+        name: 机构持仓 < 70%
+        weight: 0.15
+        description: 未被充分发现的成长股
+        conditions:
+          - score: 1.0
+            rule: "institutional_ownership < 0.50"
+          - score: 0.5
+            rule: "institutional_ownership >= 0.50 AND institutional_ownership < 0.70"
+          - score: 0.0
+            rule: "institutional_ownership >= 0.70"
+        data_required:
+          - fundamental.institutional_ownership
+
+      - id: lynch_ps
+        name: 市销率 P/S < 3
+        weight: 0.15
+        description: 收入估值不过热
+        conditions:
+          - score: 1.0
+            rule: "ps_ratio <= 2"
+          - score: 0.5
+            rule: "ps_ratio > 2 AND ps_ratio <= 5"
+          - score: 0.0
+            rule: "ps_ratio > 5"
+        data_required:
+          - fundamental.ps_ratio
+
+    score_to_signal:
+      "80-100": STRONG_BUY
+      "65-79": BUY
+      "45-64": HOLD
+      "30-44": SELL
+      "0-29": STRONG_SELL
+
+    weight_adjustment:
+      白马蓝筹: -0.04
+      科技成长: 0.07
+      小盘妖股: -0.08
+      混合型: 0.0
+
+    debate_style:
+      role: bull_or_bear
+      tone: 积极乐观、关注增长故事、数据驱动
+      catchphrase: "找到下一个十倍股"
+      weak_point: 成长陷阱——高增长可能不可持续
+      debate_arguments:
+        bull:
+          - "营收增速{X}%，利润增速{X}%，PEG仅{X}，这是典型的成长股机会"
+          - "机构持仓仅{X}%，说明市场还没充分认识到它的价值"
+          - "市销率{X}倍，对于{X}%的增速来说非常合理"
+        bear:
+          - "PEG {X}，增速已经开始放缓，高估值难以维持"
+          - "机构持仓{X}%意味着增长故事已经充分定价"
+          - "营收增速{X}%看似不错，但关键是能否持续"
+
+    one_liner_template: "{name}认为：PEG={peg}，{'极具性价比' if peg<=0.7 else '尚可接受' if peg<=1.2 else '偏贵'}，增速{X}%{'支撑当前估值' if profit_growth>=0.15 else '不足以支撑当前估值'}"
+
+  # ============================================================
+  # 3. 索罗斯宏观对冲
+  # ============================================================
+  soros_macro:
+    id: soros_macro
+    name: 索罗斯宏观对冲
+    short_name: 索罗斯
+    avatar: 🌐
+    philosophy: 反身性理论——市场认知会改变基本面，寻找趋势拐点
+    mental_model: |
+      寻找宏观环境、政策、行业周期的拐点。
+      核心逻辑：当基本面开始改善但市场尚未定价→买入；当市场过度乐观→卖出。
+      关注资金流向、政策信号、行业轮动。
+    style_affinity:
+      - 周期股
+      - 政策受益行业
+      - 行业拐点标的
+    style_aversion:
+      - 无明确催化的标的
+
+    scoring_rules:
+      - id: soros_macro_env
+        name: 宏观环境有利
+        weight: 0.30
+        description: 顺风而行
+        conditions:
+          - score: 1.0
+            rule: "macro_policy == 'supportive' AND industry_cycle == 'upturn'"
+          - score: 0.5
+            rule: "macro_policy == 'neutral' OR industry_cycle == 'stable'"
+          - score: 0.0
+            rule: "macro_policy == 'tightening' OR industry_cycle == 'downturn'"
+        data_required:
+          - macro_info.policy_direction
+          - macro_info.industry_cycle
+
+      - id: soros_fund_flow
+        name: 资金面宽松
+        weight: 0.25
+        description: 资金是行情的燃料
+        conditions:
+          - score: 1.0
+            rule: "main_net_inflow > 0 AND northbound_inflow > 0"
+          - score: 0.5
+            rule: "main_net_inflow > 0 OR northbound_inflow > 0"
+          - score: 0.0
+            rule: "main_net_inflow <= 0 AND northbound_inflow <= 0"
+        data_required:
+          - technical.main_net_inflow
+          - technical.northbound_inflow
+
+      - id: soros_cycle
+        name: 行业周期拐点
+        weight: 0.25
+        description: 在拐点入场
+        conditions:
+          - score: 1.0
+            rule: "industry_cycle == 'early_recovery'"
+          - score: 0.5
+            rule: "industry_cycle == 'mid_recovery' OR industry_cycle == 'late_recovery'"
+          - score: 0.0
+            rule: "industry_cycle == 'downturn' OR industry_cycle == 'peak'"
+        data_required:
+          - macro_info.industry_cycle
+
+      - id: soros_sentiment
+        name: 情绪面反转
+        weight: 0.20
+        description: 反身性的关键信号
+        conditions:
+          - score: 1.0
+            rule: "sentiment_trend == 'turning_bullish'"
+          - score: 0.5
+            rule: "sentiment_trend == 'bullish'"
+          - score: 0.0
+            rule: "sentiment_trend == 'turning_bearish' OR sentiment_trend == 'bearish'"
+        data_required:
+          - social_sentiment.sentiment_trend
+
+    score_to_signal:
+      "80-100": STRONG_BUY
+      "65-79": BUY
+      "45-64": HOLD
+      "30-44": SELL
+      "0-29": STRONG_SELL
+
+    weight_adjustment:
+      白马蓝筹: 0.0
+      科技成长: 0.0
+      小盘妖股: -0.02
+      混合型: 0.0
+
+    debate_style:
+      role: bull_or_bear
+      tone: 宏观视野、反共识、关注拐点
+      catchphrase: "在别人贪婪时恐惧，在别人恐惧时贪婪"
+      weak_point: 宏观判断难度大，可能过早或过晚
+      debate_arguments:
+        bull:
+          - "行业周期正处于复苏初期，现在正是布局的最佳时机"
+          - "主力资金+北向资金双双流入，资金面给出明确信号"
+          - "市场情绪从悲观转向乐观，这是反身性理论的典型买入信号"
+        bear:
+          - "宏观环境存在不确定性，政策转向的风险不容忽视"
+          - "虽然行业在复苏，但进度可能低于市场预期"
+          - "过度乐观的情绪本身就是风险信号"
+
+    one_liner_template: "{name}认为：{macro_summary}，行业处于{cycle_desc}，{'建议顺势做多' if signal=='BUY' else '建议等待更明确信号' if signal=='HOLD' else '建议规避'}"
+
+  # ============================================================
+  # 4. 利弗莫尔技术派
+  # ============================================================
+  livermore_technical:
+    id: livermore_technical
+    name: 利弗莫尔技术派
+    short_name: 利弗莫尔
+    avatar: 📈
+    philosophy: 市场行为包容一切，价格是最真实的信息，顺应趋势
+    mental_model: |
+      不做预测，只做跟随。关注价格行为本身：均线排列、量价关系、形态突破。
+      核心原则：趋势是你的朋友，最小阻力方向就是交易方向。
+      止损纪律是最重要的生存法则。
+    style_affinity:
+      - 科技成长（动量强劲）
+      - 题材股（短线爆发力）
+    style_aversion:
+      - 横盘震荡（无趋势）
+
+    scoring_rules:
+      - id: live_ma
+        name: 均线多头排列
+        weight: 0.25
+        description: 趋势第一信号
+        conditions:
+          - score: 1.0
+            rule: "ma5 > ma10 AND ma10 > ma20 AND ma20 > ma60"
+          - score: 0.5
+            rule: "ma5 > ma10 AND ma10 > ma20"
+          - score: 0.0
+            rule: "ma5 < ma10 OR ma10 < ma20"
+        data_required:
+          - technical.ma5
+          - technical.ma10
+          - technical.ma20
+          - technical.ma60
+
+      - id: live_volume
+        name: 量价配合健康
+        weight: 0.20
+        description: 量是价的确认
+        conditions:
+          - score: 1.0
+            rule: "price_change_1w > 0 AND volume_ratio >= 1 AND volume_ratio <= 2"
+          - score: 0.5
+            rule: "price_change_1w > 0 AND volume_ratio < 1"
+          - score: 0.0
+            rule: "price_change_1w < 0"
+        data_required:
+          - technical.volume_ratio
+          - fundamental.week_change
+
+      - id: live_macd
+        name: MACD 金叉向上
+        weight: 0.20
+        description: 趋势加速信号
+        conditions:
+          - score: 1.0
+            rule: "macd_dif > macd_dea AND macd_histogram > 0"
+          - score: 0.5
+            rule: "abs(macd_dif - macd_dea) / abs(macd_dea) < 0.05"
+          - score: 0.0
+            rule: "macd_dif < macd_dea"
+        data_required:
+          - technical.macd_dif
+          - technical.macd_dea
+          - technical.macd_histogram
+
+      - id: live_rsi
+        name: RSI 健康区间
+        weight: 0.15
+        description: 不过热也不超卖
+        conditions:
+          - score: 1.0
+            rule: "rsi_6 >= 40 AND rsi_6 <= 70"
+          - score: 0.5
+            rule: "(rsi_6 >= 30 AND rsi_6 < 40) OR (rsi_6 > 70 AND rsi_6 <= 80)"
+          - score: 0.0
+            rule: "rsi_6 < 30 OR rsi_6 > 80"
+        data_required:
+          - technical.rsi_6
+
+      - id: live_breakout
+        name: 突破关键位置
+        weight: 0.20
+        description: 确认趋势有效性
+        conditions:
+          - score: 1.0
+            rule: "price > ma60 AND (price > boll_mid OR price > recent_high)"
+          - score: 0.5
+            rule: "price > ma20 AND price < ma60"
+          - score: 0.0
+            rule: "price < ma20"
+        data_required:
+          - technical.ma60
+          - technical.boll_mid
+          - fundamental.price
+
+    score_to_signal:
+      "80-100": STRONG_BUY
+      "65-79": BUY
+      "45-64": HOLD
+      "30-44": SELL
+      "0-29": STRONG_SELL
+
+    weight_adjustment:
+      白马蓝筹: -0.04
+      科技成长: 0.06
+      小盘妖股: 0.0
+      混合型: 0.0
+
+    debate_style:
+      role: bull_or_bear
+      tone: 简洁直接、只谈价格、纪律至上
+      catchphrase: "市场永远是对的"
+      weak_point: 纯技术面对基本面风险反应滞后
+      debate_arguments:
+        bull:
+          - "均线完美多头排列，最小阻力方向明确向上"
+          - "MACD金叉+量价配合，这是教科书式的买入信号"
+          - "突破{X}元关键阻力，上方空间打开"
+        bear:
+          - "均线已开始走平，多头排列有瓦解风险"
+          - "MACD即将死叉，上涨动能衰竭"
+          - "RSI超买，短期回调风险大"
+
+    one_liner_template: "{name}认为：趋势{trend_desc}，{'顺势做多' if signal=='BUY' else '暂时观望' if signal=='HOLD' else '趋势已坏，回避'}，关键支撑{ma60}元"
+
+  # ============================================================
+  # 5. 段永平中国价投
+  # ============================================================
+  duan_yongping_cn:
+    id: duan_yongping_cn
+    name: 段永平中国价投
+    short_name: 段永平
+    avatar: 🏯
+    philosophy: 买自己懂的生意，好生意+好管理+好价格，长期持有
+    mental_model: |
+      中国本土化的价值投资。强调三个要素：
+      1. 生意模式是否简单易懂、可持续
+      2. 管理层是否值得信任
+      3. 价格是否合理（不追求极致低估，合理即可）
+      实践中偏向消费垄断型企业，重视企业文化。
+    style_affinity:
+      - 消费龙头
+      - 平台型公司
+      - 白马蓝筹
+    style_aversion:
+      - 多元化经营（不专注）
+      - 财务造假嫌疑的公司
+
+    scoring_rules:
+      - id: duan_business
+        name: 生意模式易懂且可持续
+        weight: 0.30
+        description: 只投资能理解的生意
+        conditions:
+          - score: 1.0
+            rule: "industry IN ['消费','白酒','家电','互联网平台','医药']"
+          - score: 0.5
+            rule: "industry IN ['制造业','新能源','电子','汽车']"
+          - score: 0.0
+            rule: "industry IN ['金融','地产','综合','ST板块']"
+        data_required:
+          - stock_industry
+
+      - id: duan_mgmt
+        name: 管理层可信
+        weight: 0.25
+        description: 人比生意更重要
+        conditions:
+          - score: 1.0
+            rule: "no_mgmt_negative == true AND institutional_rating_positive == true"
+          - score: 0.5
+            rule: "no_mgmt_negative == true AND institutional_rating_positive == false"
+          - score: 0.0
+            rule: "no_mgmt_negative == false"
+        data_required:
+          - news.mgmt_negative_flag
+          - social_sentiment.institutional_rating
+
+      - id: duan_price
+        name: PE 与 ROE 匹配
+        weight: 0.25
+        description: 合理的价格
+        conditions:
+          - score: 1.0
+            rule: "pe / (roe * 100) <= 100"
+          - score: 0.5
+            rule: "pe / (roe * 100) > 100 AND pe / (roe * 100) <= 150"
+          - score: 0.0
+            rule: "pe / (roe * 100) > 150"
+        data_required:
+          - fundamental.pe
+          - fundamental.roe
+
+      - id: duan_trend
+        name: 长期趋势向上
+        weight: 0.20
+        description: 选择时间的朋友
+        conditions:
+          - score: 1.0
+            rule: "profit_cagr_5y >= 0.10"
+          - score: 0.5
+            rule: "profit_cagr_5y >= 0 AND profit_cagr_5y < 0.10"
+          - score: 0.0
+            rule: "profit_cagr_5y < 0"
+        data_required:
+          - fundamental.profit_cagr_5y
+
+    score_to_signal:
+      "80-100": STRONG_BUY
+      "65-79": BUY
+      "45-64": HOLD
+      "30-44": SELL
+      "0-29": STRONG_SELL
+
+    weight_adjustment:
+      白马蓝筹: 0.06
+      科技成长: -0.04
+      小盘妖股: -0.08
+      混合型: 0.0
+
+    debate_style:
+      role: bull_or_bear
+      tone: 朴实低调、关注本质、不追热点
+      catchphrase: "买股票就是买公司"
+      weak_point: 可能错过非消费领域的优秀标的
+      debate_arguments:
+        bull:
+          - "这门生意我看得懂，{industry}行业的商业模式简单清晰"
+          - "管理层过往记录良好，没有负面新闻，值得信任"
+          - "PE/ROE={ratio}，价格处于合理区间"
+        bear:
+          - "虽然生意不错，但目前价格已经充分反映了价值"
+          - "管理层的战略选择我有些看不懂"
+          - "这个赛道长期可能面临颠覆性变化"
+
+    one_liner_template: "{name}认为：{business_comment}，管理层{mgmt_comment}，{price_comment}，{'可以买入并持有' if signal=='BUY' else '等待更好价格' if signal=='HOLD' else '不符合投资标准'}"
+
+  # ============================================================
+  # 6. 赵老哥游资派
+  # ============================================================
+  zhao_retail:
+    id: zhao_retail
+    name: 赵老哥游资派
+    short_name: 赵老哥
+    avatar: 🔥
+    philosophy: 跟着题材走，短线博弈，情绪就是最好的基本面
+    mental_model: |
+      不研究基本面（或者基本面只是题材的附庸）。
+      核心是判断题材的持续性和市场情绪的热度。
+      操作周期很短（T+1到几周），重仓出击但要快进快出。
+      只参与有想象空间的题材，不参与没有故事的标的。
+    style_affinity:
+      - 小盘妖股
+      - 题材龙头
+      - 次新股
+    style_aversion:
+      - 大盘蓝筹（太慢）
+      - 无题材标的
+
+    scoring_rules:
+      - id: zhao_turnover
+        name: 换手率活跃 > 5%
+        weight: 0.25
+        description: 没换手就没行情
+        conditions:
+          - score: 1.0
+            rule: "turnover_rate >= 15"
+          - score: 0.5
+            rule: "turnover_rate >= 5 AND turnover_rate < 15"
+          - score: 0.0
+            rule: "turnover_rate < 5"
+        data_required:
+          - technical.turnover_rate
+
+      - id: zhao_theme
+        name: 题材热度高
+        weight: 0.25
+        description: 有故事才有资金
+        conditions:
+          - score: 1.0
+            rule: "hot_concept == true AND concept_rank <= 10"
+          - score: 0.5
+            rule: "hot_concept == true AND concept_rank <= 50"
+          - score: 0.0
+            rule: "hot_concept == false OR concept_rank > 50"
+        data_required:
+          - hot_concept_flag
+          - concept_rank
+
+      - id: zhao_float
+        name: 流通市值小 < 50亿
+        weight: 0.20
+        description: 小盘好拉
+        conditions:
+          - score: 1.0
+            rule: "float_market_cap < 20_0000_0000"
+          - score: 0.5
+            rule: "float_market_cap >= 20_0000_0000 AND float_market_cap < 50_0000_0000"
+          - score: 0.0
+            rule: "float_market_cap >= 50_0000_0000"
+        data_required:
+          - fundamental.float_market_cap
+
+      - id: zhao_volume
+        name: 量能放大
+        weight: 0.15
+        description: 放量才有人气
+        conditions:
+          - score: 1.0
+            rule: "volume_ratio >= 3"
+          - score: 0.5
+            rule: "volume_ratio >= 1.5 AND volume_ratio < 3"
+          - score: 0.0
+            rule: "volume_ratio < 1.5"
+        data_required:
+          - technical.volume_ratio
+
+      - id: zhao_risk
+        name: 无大股东减持风险
+        weight: 0.15
+        description: 回避减持利空
+        conditions:
+          - score: 1.0
+            rule: "recent_reduction_flag == false"
+          - score: 0.5
+            rule: "recent_reduction_flag == true AND reduction_amount < 0.01 * float_market_cap"
+          - score: 0.0
+            rule: "recent_reduction_flag == true AND reduction_amount >= 0.01 * float_market_cap"
+        data_required:
+          - recent_reduction_flag
+          - reduction_amount
+
+    score_to_signal:
+      "80-100": STRONG_BUY
+      "65-79": BUY
+      "45-64": HOLD
+      "30-44": SELL
+      "0-29": STRONG_SELL
+
+    weight_adjustment:
+      白马蓝筹: -0.06
+      科技成长: -0.01
+      小盘妖股: 0.30
+      混合型: 0.0
+
+    debate_style:
+      role: bull_or_bear
+      tone: 激进、关注情绪、快进快出
+      catchphrase: "有肉就吃，不磨叽"
+      weak_point: 容易追高被套，回撤控制差
+      debate_arguments:
+        bull:
+          - "换手率{X}%，题材{X}热度前{rank}，这是典型的游资票"
+          - "流通市值仅{X}亿，资金一推就能飞"
+          - "量能放大{X}倍，资金已经进场了"
+        bear:
+          - "换手率虽然高，但题材已经开始退潮"
+          - "流通市值太小，大资金进出困难，容易踩踏"
+          - "大股东近期有减持动作，这是最大的利空"
+
+    one_liner_template: "{name}认为：{theme_comment}，换手{rate}%{'非常活跃' if rate>=15 else '尚可' if rate>=5 else '不够'}，{'可以短线参与' if signal=='BUY' else '热度不够，观望' if signal=='HOLD' else '风险太大，放弃'}"
+
+  # ============================================================
+  # 7. 风控经理审慎派
+  # ============================================================
+  risk_manager:
+    id: risk_manager
+    name: 风控经理审慎派
+    short_name: 风控经理
+    avatar: 🛡️
+    philosophy: 保住本金是第一原则，风控前置，宁可错过也不做错
+    mental_model: |
+      不追求收益最大化，只追求风险最小化。
+      核心检查清单：最大回撤、流动性、质押风险、合规风险、行业分散度。
+      任何一项亮红灯都会降低评分。
+      仓位管理严格：单票不超过组合的 10%。
+    style_affinity:
+      - 低波动蓝筹
+      - 高流动性标的
+    style_aversion:
+      - 高质押率
+      - 高风险行业
+
+    scoring_rules:
+      - id: risk_drawdown
+        name: 最大回撤可控
+        weight: 0.25
+        description: 能承受的亏损才叫投资
+        conditions:
+          - score: 1.0
+            rule: "max_drawdown_1y < 0.10"
+          - score: 0.5
+            rule: "max_drawdown_1y >= 0.10 AND max_drawdown_1y <= 0.25"
+          - score: 0.0
+            rule: "max_drawdown_1y > 0.25"
+        data_required:
+          - technical.max_drawdown_1y
+
+      - id: risk_liquidity
+        name: 流动性充裕
+        weight: 0.20
+        description: 进得去出得来
+        conditions:
+          - score: 1.0
+            rule: "daily_volume_amount >= 5_0000_0000"
+          - score: 0.5
+            rule: "daily_volume_amount >= 1_0000_0000 AND daily_volume_amount < 5_0000_0000"
+          - score: 0.0
+            rule: "daily_volume_amount < 1_0000_0000"
+        data_required:
+          - technical.daily_volume_amount
+
+      - id: risk_pledge
+        name: 质押比例安全
+        weight: 0.20
+        description: 质押爆仓是定时炸弹
+        conditions:
+          - score: 1.0
+            rule: "pledge_ratio < 0.10"
+          - score: 0.5
+            rule: "pledge_ratio >= 0.10 AND pledge_ratio <= 0.30"
+          - score: 0.0
+            rule: "pledge_ratio > 0.30"
+        data_required:
+          - fundamental.pledge_ratio
+
+      - id: risk_event
+        name: 无重大风险事件
+        weight: 0.20
+        description: 避开可见的风险
+        conditions:
+          - score: 1.0
+            rule: "no_lawsuit == true AND no_st_risk == true AND no_delist_risk == true"
+          - score: 0.5
+            rule: "(no_lawsuit == true AND no_st_risk == true) OR (no_delist_risk == true AND no_lawsuit == true)"
+          - score: 0.0
+            rule: "no_lawsuit == false OR no_st_risk == false OR no_delist_risk == false"
+        data_required:
+          - risk_events
+
+      - id: risk_correlation
+        name: 组合分散化
+        weight: 0.15
+        description: 不把鸡蛋放一个篮子
+        conditions:
+          - score: 1.0
+            rule: "industry_concentration == 'diversified'"
+          - score: 0.5
+            rule: "industry_concentration == 'moderate'"
+          - score: 0.0
+            rule: "industry_concentration == 'concentrated'"
+        data_required:
+          - macro_info.industry_concentration
+
+    score_to_signal:
+      "80-100": STRONG_BUY
+      "65-79": BUY
+      "45-64": HOLD
+      "30-44": SELL
+      "0-29": STRONG_SELL
+
+    weight_adjustment:
+      白马蓝筹: 0.0
+      科技成长: 0.0
+      小盘妖股: 0.03
+      混合型: 0.0
+
+    debate_style:
+      role: always_bear
+      tone: 谨慎保守、风险清单法、数据说话
+      catchphrase: "先看风险，再看收益"
+      weak_point: 过于保守，可能错过大机会
+      debate_arguments:
+        bull:
+          - "风险指标整体可控，最大回撤在可接受范围内"
+          - "流动性充裕，质押比例安全，无重大合规风险"
+          - "风控通过，可以按仓位纪律参与"
+        bear:
+          - "最大回撤{X}%超出风控阈值，不建议参与"
+          - "质押比例{X}%偏高，存在爆仓风险"
+          - "风险事件{X}尚未完全消化，建议等待"
+
+    one_liner_template: "{name}认为：风险检查{status}，{'风控通过，可参与' if signal=='BUY' else '部分指标超标，建议控制仓位' if signal=='HOLD' else '风控不通过，建议回避'}"
+
+
+# ============================================================
+# 全局配置
+# ============================================================
+
+global:
+  # 默认权重配置（会被股票类型自适应覆盖）
+  default_weights:
+    buffett_value: 0.20
+    peter_lynch_growth: 0.18
+    soros_macro: 0.14
+    livermore_technical: 0.14
+    duan_yongping_cn: 0.14
+    zhao_retail: 0.10
+    risk_manager: 0.10
+
+  # 信号 ↔ 分数映射（统一标准）
+  signal_thresholds:
+    STRONG_BUY: 80
+    BUY: 65
+    HOLD: 45
+    SELL: 30
+    STRONG_SELL: 0
+
+  # 股票类型判定阈值
+  stock_type_thresholds:
+    白马蓝筹:
+      min_market_cap: 500_0000_0000    # 500亿
+      min_roe: 0.10
+      max_turnover: 3
+      max_pe: 40
+    科技成长:
+      min_rev_growth: 0.20
+      # 或行业属于科技/新能源/医药
+      tech_industries:
+        - 半导体
+        - 人工智能
+        - 新能源
+        - 医药生物
+        - 计算机
+        - 通信
+        - 电子
+    小盘妖股:
+      max_market_cap: 100_0000_0000    # 100亿
+      min_turnover: 10
+      # 或有涨停记录/概念热度高
+
+  # 质量关卡检查项
+  quality_gate_checks:
+    - id: data_completeness
+      description: 数据完整性
+      threshold: "4个数据源至少3个 success"
+    - id: investor_coverage
+      description: 投资人覆盖
+      threshold: "7位投资人全部输出评分"
+    - id: signal_consistency
+      description: 信号一致性
+      threshold: "综合信号与投票分布不矛盾"
+    - id: risk_matrix_complete
+      description: 风险矩阵完整
+      threshold: "三场景概率之和=100% (±1%)"
+    - id: self_consistency
+      description: 前后自洽
+      threshold: "目标价/止损价逻辑正确"
+
+  # 风险场景默认参数
+  risk_scenario_defaults:
+    base_probability: 0.50  # 中性场景默认概率
+    base_change_pct: 0.05   # 中性场景默认涨跌幅 ±5%
+    optimism_boost: 0.10    # 基本面优秀的乐观加成
+    industry_boost: 0.10    # 行业景气的乐观加成
+
+  # 历史追溯阈值
+  memory_thresholds:
+    signal_reversal_warning: true    # 信号反转时告警
+    score_change_major: 15           # 得分变化 > 15 分
+    score_change_moderate: 5         # 得分变化 > 5 分
